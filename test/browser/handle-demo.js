@@ -11,6 +11,8 @@
 //   link=stream|memory   records over an in-page byte stream (default) or whole messages
 //   gpu=1                COMMITs of kind virtgpu, resolved by a stand-in virgl host
 //                        (createGpuSource) into a canvas the view draws
+//   transfer=1           with gpu=1: into an ImageBitmap per commit, which the
+//                        view takes (GpuSource.transfer: a bitmap presenter)
 //   shape=readv|view     the HandleSource's batched read (one call per commit) or
 //                        its in-place view (pixels straight from the export, no copy)
 //   sab=1                the clients' pools are SharedArrayBuffers (with shape=view
@@ -29,6 +31,7 @@ const opts = {
   async: params.get('async') === '1',
   link: params.get('link') === 'memory' ? 'memory' : 'stream',
   gpu: params.get('gpu') === '1',
+  transfer: params.get('transfer') === '1',
   shape: params.get('shape') === 'readv' || params.get('shape') === 'view' ? params.get('shape') : 'read',
   sab: params.get('sab') === '1',
 };
@@ -46,7 +49,7 @@ function violation(what) {
 // the guest side's shared memory, and the embedder's view of it
 const shm = createShm();
 const source = createHandleSource(shm, { async: opts.async, violation, shape: opts.shape });
-const gpu = opts.gpu ? createGpuSource(shm, { violation }) : undefined;
+const gpu = opts.gpu ? createGpuSource(shm, { violation, transfer: opts.transfer }) : undefined;
 
 // the link: two ends, one for the relay, one for the engine
 let relayLink, engineLink;
@@ -157,7 +160,7 @@ setInterval(() => {
     `presented      ${s.presented}  (${fps.toFixed(0)}/s)`,
     `handles open   ${s.handles} relay · ${s.tokens} engine · ${s.exports} exports`,
     `reads          ${s.reads}  (${(source.stats.bytes / 1048576).toFixed(1)} MiB)`,
-    `presenter      ${wl.view.stats.webgl ? 'webgl' : '2d'} · engine ${wl.view.webgl ? 'bgra/bgrx rows' : 'rgba (core swizzle)'}`,
+    `presenter      ${wl.view.stats.bitmap ? 'bitmap' : wl.view.stats.webgl ? 'webgl' : '2d'} · engine ${wl.view.webgl ? 'bgra/bgrx rows' : 'rgba (core swizzle)'}`,
     ...clients.map((c) => `${c.title.padEnd(14)} ${c.stats.alive ? `${c.stats.frames} frames, typed "${c.stats.typed}", ${c.stats.clicks} clicks` : c.stats.reason}`),
   ].join('\n');
   $('#violation-count').textContent = String(s.violations);

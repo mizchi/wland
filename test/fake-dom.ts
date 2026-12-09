@@ -202,8 +202,18 @@ class Element extends Target {
   releasePointerCapture(id: number) { if (this.captured === id) this.captured = null; }
   hasPointerCapture(id: number) { return this.captured === id; }
   getContext(kind: string) {
-    if (kind !== '2d') return null;
     const el = this;
+    // a bitmap renderer records each taken bitmap (['transfer', bitmap]) and
+    // detaches it, as browsers do
+    if (kind === 'bitmaprenderer') {
+      return {
+        transferFromImageBitmap(img: FakeImageBitmap | null) {
+          el.draws.push(['transfer', img]);
+          if (img) img.width = img.height = 0;
+        },
+      };
+    }
+    if (kind !== '2d') return null;
     return {
       putImageData(img: FakeImageData, x: number, y: number) { el.puts.push([{ data: img.data.slice(), width: img.width, height: img.height }, x, y]); },
       clearRect(...args: number[]) { el.draws.push(['clear', ...args]); },
@@ -211,6 +221,14 @@ class Element extends Target {
       getImageData(x: number, y: number, w: number, h: number) { return { data: new Uint8ClampedArray(w * h * 4) }; },
     };
   }
+}
+
+/** An ImageBitmap stand-in: `width` 0 once taken or closed. */
+export class FakeImageBitmap {
+  width: number;
+  height: number;
+  constructor(width: number, height: number) { this.width = width; this.height = height; }
+  close() { this.width = this.height = 0; }
 }
 
 class FakeImageData {
@@ -254,6 +272,7 @@ export function installFakeDom(): FakeDom {
   g.window = win;
   g.location = { protocol: 'http:', host: 'localhost:8080' };
   g.ImageData = FakeImageData;
+  g.ImageBitmap = FakeImageBitmap;
   g.CSS = { supports: () => true };
   g.ResizeObserver = class ResizeObserver {
     cb: (entries: unknown[]) => void;
@@ -317,7 +336,7 @@ export function installFakeDom(): FakeDom {
       for (const mq of [...live.media]) if (mq.media !== `(resolution: ${dpr}dppx)`) mq.dispatch('change');
     },
     uninstall() {
-      for (const k of ['document', 'window', 'location', 'ImageData', 'CSS', 'ResizeObserver', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame']) delete g[k];
+      for (const k of ['document', 'window', 'location', 'ImageData', 'ImageBitmap', 'CSS', 'ResizeObserver', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame']) delete g[k];
       delete g.navigator.userActivation;
     },
   };

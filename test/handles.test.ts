@@ -9,7 +9,7 @@ import { readFile } from 'node:fs/promises';
 import { createEngine, type BufferHandle, type CommitEvent, type ExternalRef, type GpuRef, type GpuSource, type HandleRead, type HandleSource, type LinkCallbacks } from '../lib/engine.ts';
 import { swizzleRect } from '../lib/present.ts';
 import { createView } from '../lib/view.ts';
-import { installFakeDom } from './fake-dom.ts';
+import { FakeImageBitmap, installFakeDom } from './fake-dom.ts';
 import {
   wlMessage as msg, wlEach, eachEngineFrame, pack, T, FD, HANDLE, SHM,
   connOpen, connClose, wireFrame, fdmsg, handleOpen, handleClose, kwshmBytes, procfdBytes, shmCommit, virtgpuCommit, externalCommit,
@@ -933,6 +933,58 @@ test('2D view through the engine: the image after one that never came is drawn w
     canvas.draws.length = 0;
     deliver(commitWire(), virtgpuCommit(conn, SURF, 4, gref(3), [[6, 3, 1, 1]]));
     assert.deepEqual(canvas.draws, [['clear', 6, 3, 1, 1], ['draw', images[3], 6, 3, 1, 1, 6, 3, 1, 1]], 'then the damage again');
+  } finally {
+    dom.uninstall();
+  }
+});
+
+test('GpuSource.transfer: the view takes each ImageBitmap on a bitmap canvas; content of another kind gets a fresh canvas, drawn whole', async () => {
+  const dom = installFakeDom();
+  try {
+    const view = createView({ container: dom.container(), webgl: 'never' });
+    const mem = pixelBytes(STRIDE * H);
+    const source = memorySource(new Map([[77, mem]]));
+    const made: Record<number, FakeImageBitmap | { width: number; height: number } | null> = {};
+    const released: unknown[] = [];
+    const gpu: GpuSource = {
+      transfer: true,
+      // 2: nothing; 4: not an ImageBitmap (drawn, not taken); else a bitmap of its own
+      resolve: (ref) => (made[ref.resource] = ref.resource === 2 ? null : ref.resource === 4 ? { width: W, height: H } : new FakeImageBitmap(W, H)),
+      release: (img) => { released.push(img); },
+    };
+    const { deliver, commitWire, conn, events } = await setup({ source, gpu, peek: (ev) => view.handle(ev) });
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 1, gref(1), [[0, 0, W, H]]));
+    const a = view.canvas(conn, SURF) as any;
+    assert.deepEqual(a.draws, [['transfer', made[1]]], 'taken, not drawn');
+    assert.equal((made[1] as FakeImageBitmap).width, 0, 'released detached');
+    assert.deepEqual(released, [made[1]]);
+    assert.equal(events.at(-1).transfer, true);
+    assert.equal(view.stats.bitmap, 1);
+
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 2, gref(2), [[0, 0, 2, 2]])); // no image
+    assert.equal(view.canvas(conn, SURF), a, 'a commit without an image keeps the canvas');
+    assert.deepEqual(a.draws, [['transfer', made[1]]]);
+    assert.equal(events.at(-1).transfer, undefined);
+
+    // pixels: a fresh 2D canvas, the whole buffer (the engine makes a change of kind whole)
+    deliver(commitWire(), handleOpen(conn, 5, HANDLE.KWSHM, kwshmBytes(77, mem.length)), shmCommit(conn, SURF, 3, ref(5), [[2, 1, 3, 2]]));
+    const b = view.canvas(conn, SURF) as any;
+    assert.notEqual(b, a);
+    assert.equal(a.parentElement, null, 'the bitmap canvas is gone from the DOM');
+    assert.deepEqual(b.puts.map(([img, x, y]: any) => [img.width, img.height, x, y]), [[W, H, 0, 0]]);
+
+    // a taken image again: another fresh canvas
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 3, gref(3), [[6, 3, 1, 1]]));
+    const c = view.canvas(conn, SURF) as any;
+    assert.notEqual(c, b);
+    assert.deepEqual(c.draws, [['transfer', made[3]]]);
+
+    // an image the view may not take (not an ImageBitmap), damaged in part: drawn whole on a fresh 2D canvas
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 4, gref(4), [[6, 3, 1, 1]]));
+    const d = view.canvas(conn, SURF) as any;
+    assert.notEqual(d, c);
+    assert.deepEqual(d.draws, [['clear', 0, 0, W, H], ['draw', made[4], 0, 0, W, H, 0, 0, W, H]]);
+    assert.equal(view.stats.bitmap, 2);
   } finally {
     dom.uninstall();
   }

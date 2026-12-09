@@ -1983,8 +1983,9 @@ async function handleDemo() {
     await sleep(600);
     const b = await evalJs(SAMPLE);
     const s1 = await evalJs("handleDemo.stats()");
-    const kind = await evalJs("handleDemo.wl.view.stats.webgl > 0 ? 'webgl' : '2d'");
-    if ((kind === "webgl") !== mode.includes("webgl=always")) bad(`presenter is ${kind}`);
+    const kind = await evalJs("handleDemo.wl.view.stats.bitmap > 0 ? 'bitmap' : handleDemo.wl.view.stats.webgl > 0 ? 'webgl' : '2d'");
+    const want = mode.includes("transfer=1") ? "bitmap" : mode.includes("webgl=always") ? "webgl" : "2d";
+    if (kind !== want) bad(`presenter is ${kind}, not ${want}`);
 
     for (let i = 0; i < 2; i++) {
       const w0 = a[i], w1 = b[i];
@@ -2034,7 +2035,8 @@ async function handleDemo() {
   }
 
   for (const mode of ["webgl=never", "webgl=never&async=1&link=memory", "webgl=always", "webgl=always&async=1",
-    "webgl=always&shape=view", "webgl=never&async=1&shape=readv", "gpu=1&webgl=never", "gpu=1&webgl=always"]) {
+    "webgl=always&shape=view", "webgl=never&async=1&shape=readv", "gpu=1&webgl=never", "gpu=1&webgl=always",
+    "gpu=1&transfer=1&webgl=never", "gpu=1&transfer=1&webgl=always"]) {
     console.log(`handle demo: ${mode}`);
     await runMode(mode, mode === "webgl=never");
   }
@@ -2053,7 +2055,7 @@ async function handleDemo() {
     await mirror.close();
   }
   await call("Page.navigate", { url: "about:blank" });
-  console.log("handle-demo ok: 2D + WebGL, sync + async source (read, readv, view), stream + memory link, virtgpu COMMITs through a gpu source, SharedArrayBuffer pools");
+  console.log("handle-demo ok: 2D + WebGL, sync + async source (read, readv, view), stream + memory link, virtgpu COMMITs through a gpu source (drawn, and taken as ImageBitmaps), SharedArrayBuffer pools");
 }
 
 // --- main ------------------------------------------------------------------
