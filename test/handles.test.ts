@@ -243,6 +243,39 @@ test("present.ts swizzleRect (the 2D presenter's bgra/bgrx path) matches the cor
   }
 });
 
+test('swizzleRect: the 32-bit path and the byte loop agree, on any alignment and buffer kind', () => {
+  // the byte loop on a plain array is the reference
+  const ref = (src: ArrayLike<number>, off: number, stride: number, w: number, h: number, opaque: boolean) => {
+    const out: number[] = [];
+    for (let r = 0; r < h; r++) for (let x = 0; x < w; x++) {
+      const s = off + r * stride + x * 4;
+      out.push(src[s + 2], src[s + 1], src[s], opaque ? 255 : src[s + 3]);
+    }
+    return out;
+  };
+  const stride = 52, w = 11, h = 7;
+  for (const shared of [false, true]) {
+    const buf = shared ? new SharedArrayBuffer(stride * 10 + 8) : new ArrayBuffer(stride * 10 + 8);
+    const all = new Uint8Array(buf).map(() => Math.random() * 256);
+    // a word-aligned view (the 32-bit path), one starting a byte in (the byte loop),
+    // an odd stride (the byte loop) and a full-width rect
+    const cases: [Uint8Array, number, number, number][] = [
+      [all.subarray(4), 2 * stride + 12, stride, w],
+      [all.subarray(1), 2 * stride + 12, stride, w],
+      [all.subarray(4), 3, 51, w],
+      [all.subarray(4), 0, stride, stride / 4],
+    ];
+    for (const [src, off, st, cw] of cases) for (const opaque of [false, true]) {
+      const want = ref(Array.from(src), off, st, cw, h, opaque);
+      const bytes = new Uint8Array(cw * h * 4), clamped = new Uint8ClampedArray(cw * h * 4 + 1).subarray(1);
+      swizzleRect(src, off, st, cw, h, opaque, bytes);
+      swizzleRect(src, off, st, cw, h, opaque, clamped);
+      assert.deepEqual([...bytes], want);
+      assert.deepEqual([...clamped], want);
+    }
+  }
+});
+
 test('unpresentable COMMITs are ACKed without a commit event', async () => {
   const mem = pixelBytes(STRIDE * H);
   const source = memorySource(new Map([[77, mem]]));
