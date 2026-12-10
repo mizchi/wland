@@ -410,6 +410,12 @@ export interface GpuSource<T = unknown> {
    *  whose promise settled after the link closed or the engine was disposed
    *  (its commit is never dispatched nor ACKed). */
   release?(image: T): void;
+  /** Every image is an ImageBitmap made for its one commit, which the view
+   *  may take instead of drawing it (ImageBitmapRenderingContext
+   *  transferFromImageBitmap: shown without a copy). release() then gets
+   *  the taken bitmap, detached (closing it does nothing). Leave it off for
+   *  a source that hands out one image for several commits. */
+  transfer?: boolean;
 }
 
 export interface EngineStats {
@@ -862,6 +868,10 @@ export interface CommitEvent {
    *  (keep showing the last content; the next commit's damage is then the
    *  whole buffer). */
   image?: unknown;
+  /** format 'gpu' with an image: the source lets the view take it
+   *  (GpuSource.transfer). The view handles a commit first, so a consumer
+   *  after it may find the image already taken (a detached ImageBitmap). */
+  transfer?: boolean;
 }
 
 export interface DestroyEvent { type: 'destroy'; conn: number; surface: number }
@@ -1536,7 +1546,7 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
   // BUFFER_LZ ('rgba' packed per rect) and COMMIT (read through the buffer
   // source: 'bgra'/'bgrx' strided, or 'rgba' when options.rgba).
   function commit(conn: number, surface: number, width: number, height: number, format: PixelFormat,
-    stride: number, damage: Int32Array, pixels: Uint8Array, extra?: ImageRef & { image: unknown }) {
+    stride: number, damage: Int32Array, pixels: Uint8Array, extra?: ImageRef & { image: unknown; transfer?: boolean }) {
     // surface sizes make up the window geometry read below
     ex.wland_note_buffer_size(conn, surface, width, height);
     // the commit's WIRE frame was processed first (STREAM.md ordering), so
@@ -1881,7 +1891,8 @@ export async function createEngine(options: EngineOptions): Promise<Engine> {
 
   function gpuPresent(conn: number, surface: number, serial: number, ref: ImageRef, damage: Int32Array, image: unknown) {
     const { width, height } = ref.external ?? ref.gpu!;
-    commit(conn, surface, width, height, 'gpu', 0, damage, EMPTY, { ...ref, image });
+    commit(conn, surface, width, height, 'gpu', 0, damage, EMPTY,
+      image !== null && gpu?.transfer === true ? { ...ref, image, transfer: true } : { ...ref, image });
     // the dispatch returned: the image is drawn, the resource no longer read
     if (image !== null) gpuRelease(image);
     ack(conn, serial);

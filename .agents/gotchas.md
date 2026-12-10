@@ -1305,6 +1305,16 @@ with it. New findings go in the matching section.
   everywhere (WebKitGTK on llvmpipe too): GL is picked there regardless
   (it works, software included); Firefox's sanitized names still match. Context loss → swap in a fresh 2D
   canvas (a GL canvas can't get a 2D context).
+- **A bitmap canvas shows only taken images** (`GpuSource.transfer`,
+  present.ts `transferable`): an ImageBitmap can be taken once, and a
+  canvas keeps its first context's kind, so view.ts `presentOn` puts a
+  surface on a fresh canvas whenever its content changes between a taken
+  image and anything else (pixels, an image that is not an ImageBitmap),
+  but not for a GPU commit without an image (the canvas keeps showing).
+  A change between pixels and a GPU buffer gets a whole rect from the
+  engine; between two kinds of GPU image it does not, so the view draws
+  that commit's image whole itself. The view handles a commit before the
+  embedder's onEvent: there the image may already be detached.
 - **The 2D presenter accepts bgra/bgrx** (`swizzleRect`): in GL mode popups
   and subsurfaces are 2D, and after a GL context loss toplevels too.
 - **Relative motion rides the pointer motion** (`pointerMotion(…, relative)`

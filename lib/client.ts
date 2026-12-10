@@ -51,7 +51,8 @@ export interface WlandOptions {
    *  OffscreenCanvas, canvas, VideoFrame) holding its current content, row
    *  0 at the top. The view draws it into the surface's canvas during the
    *  commit's dispatch (2D: the damaged rects; WebGL: the whole image as the
-   *  texture), then the engine calls release(image) and ACKs. Without
+   *  texture), or with `transfer` takes the ImageBitmap (a bitmap canvas),
+   *  then the engine calls release(image) and ACKs. Without
    *  resolve, apps on `wlandr --dmabuf virtgpu` are offered no linux-dmabuf
    *  and render in software (wl_shm); without resolveExternal, no app is
    *  offered wland_external_buffer_manager_v1 (engine.externalBuffers()). */

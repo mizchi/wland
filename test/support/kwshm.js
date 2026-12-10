@@ -109,11 +109,14 @@ export function createHandleSource(shm, { async = false, violation, shape = 'rea
  *  draws it during the commit's dispatch. Polices the copy-on-commit rule:
  *  a resolve of a released export, or a release(image) of an image other
  *  than the last one, is a violation. */
-export function createGpuSource(shm, { violation }) {
+export function createGpuSource(shm, { violation, transfer = false }) {
   const stats = { resolves: 0, released: 0 };
   let canvas = null, ctx = null, lent = null;
   return {
     stats,
+    // transfer: each image an ImageBitmap of its own (the canvas's
+    // transferToImageBitmap), which the view takes (GpuSource.transfer)
+    ...(transfer ? { transfer: true } : {}),
     resolve(ref) {
       const e = shm.lookup(ref.resource);
       if (!e) { violation(`gpu resolve of resource ${ref.resource}: no such export (released before its ACK?)`); return null; }
@@ -128,6 +131,8 @@ export function createGpuSource(shm, { violation }) {
     },
     release(image) {
       if (image !== lent) violation('gpu release of an image that was not just lent');
+      if (transfer && image.width !== 0) violation('gpu release of an ImageBitmap the view did not take');
+      if (transfer) image.close();
       lent = null;
       stats.released++;
     },
@@ -150,7 +155,7 @@ export function createGpuSource(shm, { violation }) {
     }
     ctx.putImageData(img, 0, 0);
     stats.resolves++;
-    lent = canvas;
-    return canvas;
+    lent = transfer ? canvas.transferToImageBitmap() : canvas;
+    return lent;
   }
 }

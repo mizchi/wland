@@ -5,6 +5,10 @@
 //   - GL (toplevels): one canvas-sized texture, one texSubImage2D per damage
 //     rect, one textured-quad draw. The full-commit copy moves to the GPU.
 //   - 2D (everything else, and the fallback): putImageData per damage rect.
+//   - bitmap (any role): GPU commits whose image the view may take
+//     (GpuSource.transfer, an ImageBitmap): transferFromImageBitmap, no
+//     copy. Such a canvas shows nothing else, and other canvases no taken
+//     image: view.ts swaps the canvas when the content changes kind.
 // GL is scoped to toplevels so the live context count stays tiny (one per
 // window, well under the browser's ~16 cap), and used only when WebGL is
 // hardware-accelerated (probeWebGL): software GL is no faster than
@@ -45,7 +49,7 @@ import type { CommitEvent } from './engine.ts';
 export interface Pixels { data: Uint8Array | Uint8ClampedArray; width: number; height: number }
 
 export interface Presenter {
-  kind: '2d' | 'webgl' | 'webgl2';
+  kind: '2d' | 'webgl' | 'webgl2' | 'bitmap';
   present(commit: CommitEvent): void;
   /** The canvas's current pixels (GL rows bottom-up); empty before any. */
   readback(): Pixels;
@@ -123,6 +127,44 @@ export function swizzleRect(src: ArrayLike<number>, off: number, stride: number,
       dst[d + 3] = opaque ? 255 : src[s + 3];
     }
   }
+}
+
+/** Whether the view may take a commit's image (GpuSource.transfer: an
+ *  ImageBitmap for this commit alone) and show it on a bitmap presenter. */
+export function transferable(commit: CommitEvent): boolean {
+  return commit.format === 'gpu' && commit.transfer === true &&
+    typeof ImageBitmap !== 'undefined' && commit.image instanceof ImageBitmap;
+}
+
+/** A canvas showing taken ImageBitmaps (ImageBitmapRenderingContext): only
+ *  transferable commits; the view swaps the canvas for any other. The
+ *  bitmap is the whole surface, so damage needs no handling; a commit
+ *  without an image keeps what is shown. Its intrinsic size is the
+ *  bitmap's, scaled to the CSS box like the other canvases' backing store. */
+export function makeBitmapPresenter(canvas: HTMLCanvasElement): Presenter | null {
+  const ctx = canvas.getContext('bitmaprenderer');
+  if (!ctx) return null;
+  let width = 0, height = 0;
+  return {
+    kind: 'bitmap',
+    present(commit) {
+      if (!transferable(commit)) return;
+      const image = commit.image as ImageBitmap;
+      width = image.width;
+      height = image.height;
+      ctx.transferFromImageBitmap(image);
+    },
+    readback() {
+      if (!width || !height || typeof OffscreenCanvas === 'undefined') return EMPTY();
+      const c = new OffscreenCanvas(width, height).getContext('2d');
+      if (!c) return EMPTY();
+      c.drawImage(canvas, 0, 0, width, height);
+      return { data: c.getImageData(0, 0, width, height).data, width, height };
+    },
+    dispose() {
+      try { ctx.transferFromImageBitmap(null); } catch { /* */ }
+    },
+  };
 }
 
 export function make2DPresenter(canvas: HTMLCanvasElement): Presenter {

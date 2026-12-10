@@ -51,7 +51,7 @@ import {
   ROLE_CURSOR, ROLE_DND_ICON, ROLE_NONE, ROLE_POPUP, ROLE_SUBSURFACE, ROLE_TOPLEVEL, stackOrder,
   type CommitEvent, type Engine, type Event, type Role,
 } from './engine.ts';
-import { make2DPresenter, makeGLPresenter, probeWebGL, type Pixels, type Presenter } from './present.ts';
+import { make2DPresenter, makeBitmapPresenter, makeGLPresenter, probeWebGL, transferable, type Pixels, type Presenter } from './present.ts';
 
 export interface ViewWindow {
   /** `c<conn>s<surface>`, also the element's data-wland-window. */
@@ -141,7 +141,8 @@ export interface SurfaceRef {
 }
 
 export interface View {
-  readonly stats: Readonly<{ webgl: number; canvas2d: number }>;
+  /** Presenters made: WebGL, 2D, and bitmap (GPU images taken, GpuSource.transfer). */
+  readonly stats: Readonly<{ webgl: number; canvas2d: number; bitmap: number }>;
   /** Whether new toplevels get a WebGL presenter (false for 2D-only, and
    *  from the first context loss on). Every other surface is 2D. */
   readonly webgl: boolean;
@@ -196,7 +197,7 @@ interface Surface {
    *  siblings (CommitEvent.z) and its creation order: the stacking
    *  (restack). */
   parent: number; z: number; seq: number;
-  canvas: HTMLCanvasElement; presenter: Presenter | null; force2d: boolean; focusable: boolean;
+  canvas: HTMLCanvasElement; presenter: Presenter | null; force2d: boolean; bitmapUnavailable: boolean; focusable: boolean;
   region: Int32Array | null; hit: HTMLElement | null;
   /** Presents so far and the last one's logical size (cursor images). */
   frames: number; lw: number; lh: number;
@@ -273,7 +274,7 @@ export function createView(options: ViewOptions): View {
     if (conn >= 0) showCursor(conn);
   };
   document.addEventListener('pointerlockchange', lockChange);
-  const stats = { webgl: 0, canvas2d: 0 };
+  const stats = { webgl: 0, canvas2d: 0, bitmap: 0 };
   let zTop = 100;
   let placed = 0;
   let seq = 0;
@@ -343,7 +344,7 @@ export function createView(options: ViewOptions): View {
     let s = surfaces.get(key);
     if (!s) {
       s = { key, conn, surface, role: ROLE_NONE, root: surface, parent: 0, z: 0, seq: seq++, canvas: newCanvas(key),
-            presenter: null, force2d: false, focusable: false, region: null, hit: null,
+            presenter: null, force2d: false, bitmapUnavailable: false, focusable: false, region: null, hit: null,
             frames: 0, lw: 0, lh: 0, url: '', urlFrame: 0 };
       surfaces.set(key, s);
       byCanvas.set(s.canvas, s);
@@ -620,13 +621,20 @@ export function createView(options: ViewOptions): View {
     overlay = null;
   }
 
-  function presenterFor(s: Surface): Presenter {
+  function presenterFor(s: Surface, take: boolean): Presenter {
     if (s.presenter) return s.presenter;
-    // GL only for toplevels. A surface still role-less at its first commit
-    // (a cursor buffer before set_cursor) never becomes a toplevel — xdg
-    // forbids a buffer before the first configure — so caching 2d is safe.
+    // An image the view may take goes on a bitmap canvas, any role (it is
+    // no GL context). GL only for toplevels. A surface still role-less at
+    // its first commit (a cursor buffer before set_cursor) never becomes a
+    // toplevel — xdg forbids a buffer before the first configure — so
+    // caching 2d is safe.
     let p = null;
-    if (s.role === ROLE_TOPLEVEL && useGL && !s.force2d) {
+    if (take) {
+      p = makeBitmapPresenter(s.canvas);
+      if (p) { stats.bitmap++; log(`present: ${s.key} → ${p.kind}`); }
+      else s.bitmapUnavailable = true;
+    }
+    if (!p && s.role === ROLE_TOPLEVEL && useGL && !s.force2d) {
       p = makeGLPresenter(s.canvas, log, () => downgrade(s));
       if (p) { stats.webgl++; log(`present: ${s.key} → ${p.kind}`); }
     }
@@ -641,6 +649,13 @@ export function createView(options: ViewOptions): View {
   function downgrade(s: Surface) {
     useGL = false;
     log(`webgl context lost on ${s.key} — falling back to 2d`);
+    freshCanvas(s);
+    s.force2d = true;
+  }
+
+  // A blank canvas in place of s's, for the next presenter (a canvas keeps
+  // its first context's kind).
+  function freshCanvas(s: Surface) {
     try { s.presenter?.dispose(); } catch { /* */ }
     const fresh = s.canvas.cloneNode(false) as HTMLCanvasElement; // attrs: data-wland, size, style, tabindex
     s.canvas.replaceWith(fresh);
@@ -648,7 +663,22 @@ export function createView(options: ViewOptions): View {
     s.canvas = fresh;
     byCanvas.set(fresh, s);
     s.presenter = null;
-    s.force2d = true;
+  }
+
+  // Present a commit, on a fresh canvas when its content and the canvas
+  // differ in kind: a bitmap canvas shows only images the view may take,
+  // any other canvas none of them. A GPU commit without an image keeps the
+  // canvas (and what it shows). After a swap, a GPU commit's image is
+  // drawn whole (it holds the whole surface; the engine makes the damage
+  // whole only when the content changes between pixels and GPU buffers).
+  function presentOn(s: Surface, ev: CommitEvent) {
+    const take = !s.bitmapUnavailable && transferable(ev);
+    if (s.presenter && (s.presenter.kind === 'bitmap') !== take && (ev.format !== 'gpu' || ev.image != null)) {
+      log(`present: ${s.key} → a new canvas (${take ? 'a taken image' : 'content to draw'})`);
+      freshCanvas(s);
+      if (ev.format === 'gpu') ev = { ...ev, damage: Int32Array.of(0, 0, ev.width, ev.height) };
+    }
+    presenterFor(s, take).present(ev);
   }
 
   function handle(ev: Event) {
@@ -675,7 +705,7 @@ export function createView(options: ViewOptions): View {
         if (w && (ev.role === ROLE_TOPLEVEL || ev.role === ROLE_SUBSURFACE || ev.role === ROLE_POPUP)) {
           setStates(w, ev.maximized, ev.fullscreen, ev.minimized);
         }
-        presenterFor(s).present(ev);
+        presentOn(s, ev);
         s.frames++;
         s.lw = ev.logicalWidth;
         s.lh = ev.logicalHeight;

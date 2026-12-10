@@ -827,6 +827,15 @@ createWland(el, {
 });
 ```
 
+A source whose every image is an `ImageBitmap` made for its one commit can
+say `transfer: true`: the view then takes each bitmap instead of drawing it
+(`ImageBitmapRenderingContext.transferFromImageBitmap`, a canvas of its
+own: no copy in the page), and `release` gets it back detached (closing it
+does nothing). Leave it off when one image serves several commits. In
+headless Chromium on SwiftShader, four 1280×772 windows each showing a new
+bitmap every frame ran at 49 frames per second this way, 34 drawn with 2D
+and 15 with WebGL (2026-12-09; a real GPU copies far faster).
+
 Apps see the global only when both sides are there (the relay's flag and a
 page with `resolveExternal`), so an app that finds it can rely on its ids
 being resolved and one that doesn't uses shared memory.
