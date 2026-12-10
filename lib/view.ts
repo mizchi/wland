@@ -197,7 +197,7 @@ interface Surface {
    *  siblings (CommitEvent.z) and its creation order: the stacking
    *  (restack). */
   parent: number; z: number; seq: number;
-  canvas: HTMLCanvasElement; presenter: Presenter | null; force2d: boolean; focusable: boolean;
+  canvas: HTMLCanvasElement; presenter: Presenter | null; force2d: boolean; bitmapUnavailable: boolean; focusable: boolean;
   region: Int32Array | null; hit: HTMLElement | null;
   /** Presents so far and the last one's logical size (cursor images). */
   frames: number; lw: number; lh: number;
@@ -344,7 +344,7 @@ export function createView(options: ViewOptions): View {
     let s = surfaces.get(key);
     if (!s) {
       s = { key, conn, surface, role: ROLE_NONE, root: surface, parent: 0, z: 0, seq: seq++, canvas: newCanvas(key),
-            presenter: null, force2d: false, focusable: false, region: null, hit: null,
+            presenter: null, force2d: false, bitmapUnavailable: false, focusable: false, region: null, hit: null,
             frames: 0, lw: 0, lh: 0, url: '', urlFrame: 0 };
       surfaces.set(key, s);
       byCanvas.set(s.canvas, s);
@@ -621,7 +621,7 @@ export function createView(options: ViewOptions): View {
     overlay = null;
   }
 
-  function presenterFor(s: Surface, ev: CommitEvent): Presenter {
+  function presenterFor(s: Surface, take: boolean): Presenter {
     if (s.presenter) return s.presenter;
     // An image the view may take goes on a bitmap canvas, any role (it is
     // no GL context). GL only for toplevels. A surface still role-less at
@@ -629,9 +629,10 @@ export function createView(options: ViewOptions): View {
     // toplevel — xdg forbids a buffer before the first configure — so
     // caching 2d is safe.
     let p = null;
-    if (transferable(ev)) {
+    if (take) {
       p = makeBitmapPresenter(s.canvas);
       if (p) { stats.bitmap++; log(`present: ${s.key} → ${p.kind}`); }
+      else s.bitmapUnavailable = true;
     }
     if (!p && s.role === ROLE_TOPLEVEL && useGL && !s.force2d) {
       p = makeGLPresenter(s.canvas, log, () => downgrade(s));
@@ -671,13 +672,13 @@ export function createView(options: ViewOptions): View {
   // drawn whole (it holds the whole surface; the engine makes the damage
   // whole only when the content changes between pixels and GPU buffers).
   function presentOn(s: Surface, ev: CommitEvent) {
-    const take = transferable(ev);
+    const take = !s.bitmapUnavailable && transferable(ev);
     if (s.presenter && (s.presenter.kind === 'bitmap') !== take && (ev.format !== 'gpu' || ev.image != null)) {
       log(`present: ${s.key} → a new canvas (${take ? 'a taken image' : 'content to draw'})`);
       freshCanvas(s);
-      if (ev.format === 'gpu' && !take) ev = { ...ev, damage: Int32Array.of(0, 0, ev.width, ev.height) };
+      if (ev.format === 'gpu') ev = { ...ev, damage: Int32Array.of(0, 0, ev.width, ev.height) };
     }
-    presenterFor(s, ev).present(ev);
+    presenterFor(s, take).present(ev);
   }
 
   function handle(ev: Event) {

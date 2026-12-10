@@ -43,6 +43,7 @@ class Target {
 }
 
 class FakeDocument extends Target {
+  bitmapRenderer = true;
   body!: Element;
   activeElement!: Element;
   hidden = false;
@@ -206,6 +207,7 @@ class Element extends Target {
     // a bitmap renderer records each taken bitmap (['transfer', bitmap]) and
     // detaches it, as browsers do
     if (kind === 'bitmaprenderer') {
+      if (!this.doc.bitmapRenderer) return null;
       return {
         transferFromImageBitmap(img: FakeImageBitmap | null) {
           el.draws.push(['transfer', img]);
@@ -259,8 +261,9 @@ export interface FakeDom {
   uninstall(): void;
 }
 
-export function installFakeDom(): FakeDom {
+export function installFakeDom({ bitmapRenderer = true } = {}): FakeDom {
   const doc = new FakeDocument();
+  doc.bitmapRenderer = bitmapRenderer;
   doc.body = new Element(doc, 'body');
   doc.activeElement = doc.body;
 

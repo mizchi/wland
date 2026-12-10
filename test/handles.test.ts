@@ -990,6 +990,24 @@ test('GpuSource.transfer: the view takes each ImageBitmap on a bitmap canvas; co
   }
 });
 
+test('GpuSource.transfer: without bitmaprenderer, reuse the fallback canvas and respect damage', async () => {
+  const dom = installFakeDom({ bitmapRenderer: false });
+  try {
+    const view = createView({ container: dom.container(), webgl: 'never' });
+    const gpu: GpuSource = { transfer: true, resolve: () => new FakeImageBitmap(W, H) };
+    const { deliver, commitWire, conn } = await setup({ gpu, peek: (ev) => view.handle(ev) });
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 1, gref(1), [[0, 0, W, H]]));
+    const canvas = view.canvas(conn, SURF) as any;
+    canvas.draws.length = 0;
+    deliver(commitWire(), virtgpuCommit(conn, SURF, 2, gref(1), [[6, 3, 1, 1]]));
+    assert.equal(view.canvas(conn, SURF), canvas);
+    assert.deepEqual(canvas.draws[0], ['clear', 6, 3, 1, 1]);
+    assert.equal(view.stats.canvas2d, 1);
+  } finally {
+    dom.uninstall();
+  }
+});
+
 // --- external buffers: COMMIT kind external (STREAM.md), GpuSource.resolveExternal
 
 const ARGB8888 = 0x34325241;
