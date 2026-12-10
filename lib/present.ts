@@ -228,6 +228,11 @@ export function makeGLPresenter(canvas: HTMLCanvasElement, log: Log, onLost: () 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   };
   const dead = () => lost || gl.isContextLost();
+  const onContextLost = (e: Event) => {
+    e.preventDefault();
+    lost = true;
+    onLost();
+  };
 
   const p: Presenter = {
     kind: gl2 ? 'webgl2' : 'webgl',
@@ -306,6 +311,8 @@ export function makeGLPresenter(canvas: HTMLCanvasElement, log: Log, onLost: () 
       return { data, width: texW, height: texH };
     },
     dispose() {
+      // Releasing this canvas must not downgrade the active view.
+      canvas.removeEventListener('webglcontextlost', onContextLost);
       try {
         gl.deleteTexture(tex);
         gl.deleteProgram(prog);
@@ -318,11 +325,7 @@ export function makeGLPresenter(canvas: HTMLCanvasElement, log: Log, onLost: () 
 
   // context loss must never throw mid-present or blank a window forever:
   // preventDefault keeps it non-fatal, the view swaps in a 2d canvas
-  canvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault();
-    lost = true;
-    onLost();
-  }, false);
+  canvas.addEventListener('webglcontextlost', onContextLost);
   return p;
 }
 

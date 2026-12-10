@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createEngine, type BufferHandle, type CommitEvent, type ExternalRef, type GpuRef, type GpuSource, type HandleRead, type HandleSource, type LinkCallbacks } from '../lib/engine.ts';
-import { swizzleRect } from '../lib/present.ts';
+import { makeGLPresenter, swizzleRect } from '../lib/present.ts';
 import { createView } from '../lib/view.ts';
 import { installFakeDom } from './fake-dom.ts';
 import {
@@ -241,6 +241,31 @@ test("present.ts swizzleRect (the 2D presenter's bgra/bgrx path) matches the cor
     ex.wland_swizzle(p + off, stride, q, w, h, opaque ? 1 : 0);
     assert.deepEqual(js, new Uint8Array(ex.memory.buffer, q, js.length).slice());
   }
+});
+
+test('a disposed GL presenter ignores the context loss it requested', async () => {
+  function setupGL() {
+    const canvas = new EventTarget();
+    const gl = new Proxy({
+      getExtension: () => ({
+        loseContext: () => queueMicrotask(() => canvas.dispatchEvent(new Event('webglcontextlost'))),
+      }),
+    }, { get: (target, key) => Reflect.get(target, key) ?? (() => true) });
+    const element = Object.assign(canvas, { getContext: () => gl }) as unknown as HTMLCanvasElement;
+    let losses = 0;
+    const presenter = makeGLPresenter(element, () => {}, () => { losses++; });
+    assert.ok(presenter);
+    return { canvas, presenter, losses: () => losses };
+  }
+
+  const live = setupGL();
+  live.canvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.equal(live.losses(), 1);
+
+  const disposed = setupGL();
+  disposed.presenter.dispose();
+  await Promise.resolve();
+  assert.equal(disposed.losses(), 0);
 });
 
 test('unpresentable COMMITs are ACKed without a commit event', async () => {
